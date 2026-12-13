@@ -7,6 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from '@/hooks/useAuth';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { accessibleProjectIds } from '@/lib/projectAccess';
 import { toast } from "sonner";
 import {
   Upload,
@@ -49,6 +52,9 @@ interface MediaItem {
 }
 
 export default function MediaLibrary() {
+  const { user } = useAuth();
+  const { role } = useWorkspace();
+  const [accessibleIds, setAccessibleIds] = useState<Set<string> | null>(new Set());
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [filteredMedia, setFilteredMedia] = useState<MediaItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -65,6 +71,10 @@ export default function MediaLibrary() {
     fetchMedia();
     fetchProjects();
   }, []);
+
+  useEffect(() => {
+    void accessibleProjectIds(user?.id, role).then(setAccessibleIds).catch(() => setAccessibleIds(new Set()));
+  }, [user?.id, role]);
 
   useEffect(() => {
     filterMedia();
@@ -287,7 +297,7 @@ export default function MediaLibrary() {
                       <SelectValue placeholder="Select project" />
                     </SelectTrigger>
                     <SelectContent>
-                      {projects.map((project) => (
+                      {projects.filter(project => accessibleIds === null || accessibleIds.has(project.id)).map((project) => (
                         <SelectItem key={project.id} value={project.id}>
                           {project.name}
                         </SelectItem>
@@ -475,13 +485,13 @@ export default function MediaLibrary() {
                     <Download className="h-3 w-3 mr-1" />
                     Download
                   </Button>
-                  <Button
+                  {(item.project_id === null || accessibleIds === null || accessibleIds.has(item.project_id)) && <Button
                     size="sm"
                     variant="destructive"
                     onClick={() => handleDelete(item.id, item.file_url)}
                   >
                     <Trash2 className="h-3 w-3" />
-                  </Button>
+                  </Button>}
                 </div>
               </div>
             </Card>

@@ -29,6 +29,7 @@ import { UserAvatar } from '@/components/ui/user-avatar';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DeleteIssueDialog } from '@/components/Issue/DeleteIssueDialog';
 import { useUserRoles } from '@/hooks/useUserRoles';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { Linkify } from '@/components/ui/linkify';
 
 
@@ -51,6 +52,7 @@ const issueUpdateSchema = z.object({
 
 interface Issue {
   id: string;
+  project_id: string;
   issue_key: string;
   title: string;
   description: string | null;
@@ -100,6 +102,7 @@ const IssueDetail = () => {
   const { projectId, issueId } = useParams();
   const { user } = useAuth();
   const { canManageAll } = useUserRoles();
+  const { role } = useWorkspace();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [issue, setIssue] = useState<Issue | null>(null);
@@ -135,10 +138,11 @@ const IssueDetail = () => {
     if (issueId) {
       fetchIssue();
       fetchComments();
-      fetchProfiles();
       fetchCurrentAssignees();
     }
   }, [issueId]);
+
+  useEffect(() => { if (issue?.project_id) void fetchProfiles(issue.project_id); }, [issue?.project_id]);
 
   useEffect(() => {
     if (issue) {
@@ -209,11 +213,17 @@ const IssueDetail = () => {
     }
   };
 
-  const fetchProfiles = async () => {
+  const fetchProfiles = async (projectId: string) => {
     try {
+      const { data: roster, error: rosterError } = await (supabase as any)
+        .from('project_memberships').select('user_id').eq('project_id', projectId);
+      if (rosterError) throw rosterError;
+      const ids = (roster ?? []).map((row: { user_id: string }) => row.user_id);
+      if (!ids.length) { setProfiles([]); return; }
       const { data, error } = await supabase
         .from('profiles')
         .select('user_id, full_name, email, avatar_url')
+        .in('user_id', ids)
         .order('full_name');
 
       if (error) throw error;
@@ -267,7 +277,7 @@ const IssueDetail = () => {
           issue_type: values.issueType,
           priority: values.priority,
           status: values.status,
-          assignee_id: assigneeIds.length > 0 ? assigneeIds[0] : null,
+          ...(canManageAll || role === 'project_lead' ? { assignee_id: assigneeIds.length > 0 ? assigneeIds[0] : null } : {}),
           due_date: values.dueDate?.toISOString(),
           estimated_hours: values.estimatedHours,
           calendar_entry_link: values.calendarEntryLink || null,
@@ -277,6 +287,7 @@ const IssueDetail = () => {
       if (error) throw error;
 
       // Sync the multi-assignee table
+      if (canManageAll || role === 'project_lead') {
       const { error: delError } = await supabase
         .from('issue_assignees')
         .delete()
@@ -306,6 +317,7 @@ const IssueDetail = () => {
           })),
         );
       }
+      }
 
 
       toast({
@@ -326,8 +338,8 @@ const IssueDetail = () => {
     }
   };
 
-  // Any signed-in team member can edit or delete tasks
-  const canEditIssue = () => !!issue && !!user;
+  const canEditIssue = () => !!issue && !!user && (canManageAll || role === 'project_lead' ||
+    (role === 'employee' && (issue.reporter_id === user.id || issue.assignee_id === user.id || currentAssigneeIds.includes(user.id))));
 
 
   const getPriorityColor = (priority: string) => {
@@ -543,7 +555,7 @@ const IssueDetail = () => {
                       )}
                     />
 
-                    <FormField
+                    {(canManageAll || role === 'project_lead') && <FormField
                       control={updateForm.control}
                       name="assigneeIds"
                       render={({ field }) => {
@@ -586,7 +598,7 @@ const IssueDetail = () => {
                           </FormItem>
                         );
                       }}
-                    />
+                    />}
 
 
                     <FormField
@@ -679,7 +691,7 @@ const IssueDetail = () => {
             </DialogContent>
           </Dialog>
         )}
-        {!!user && (
+        {!!user && (canManageAll || role === 'project_lead') && (
           <DeleteIssueDialog
             issueId={issue.id}
             issueKey={issue.issue_key}

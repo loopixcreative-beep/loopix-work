@@ -11,6 +11,7 @@ import { StatCard } from '@/components/ui/stat-card';
 import { BarChart3, TrendingUp, Clock, Users, Download, Filter, Target, AlertCircle, CheckCircle2, Timer, Award, Zap, Calendar, Activity } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { Bar, BarChart, Line, LineChart, Pie, PieChart, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Area, AreaChart } from 'recharts';
 import { format, subDays, startOfWeek, endOfWeek, eachDayOfInterval, differenceInDays, parseISO } from 'date-fns';
 import { exportToWord, exportToExcel } from '@/utils/reportExport';
@@ -100,6 +101,7 @@ interface ReportData {
 
 const Reports = () => {
   const { user } = useAuth();
+  const { role } = useWorkspace();
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<string>('all');
   const [dateRange, setDateRange] = useState<{ from: Date; to: Date }>({
@@ -122,11 +124,11 @@ const Reports = () => {
 
   useEffect(() => {
     fetchProjects();
-  }, []);
+  }, [user?.id, role]);
 
   useEffect(() => {
     fetchReportData();
-  }, [selectedProject, dateRange]);
+  }, [selectedProject, dateRange, user?.id, role]);
 
   const fetchProjects = async () => {
     try {
@@ -150,36 +152,37 @@ const Reports = () => {
       if (selectedProject !== 'all') {
         projectQuery = projectQuery.eq('id', selectedProject);
       }
-      const { data: projectsData } = await projectQuery;
+      const { data: rawProjectsData } = await projectQuery;
+      const projectsData = rawProjectsData;
 
       // Fetch all issues (not just within date range for comprehensive analysis)
-      let allIssuesQuery = supabase
-        .from('issues')
-        .select('*, assignee:profiles!issues_assignee_id_fkey(user_id, full_name, email), project:projects(name)');
+      let allIssuesQuery = (supabase as any)
+        .from('workspace_report_facts')
+        .select('*');
       
       if (selectedProject !== 'all') {
         allIssuesQuery = allIssuesQuery.eq('project_id', selectedProject);
       }
       
-      const { data: allIssuesData } = await allIssuesQuery;
+      const { data: allFacts } = await allIssuesQuery;
 
       // Fetch issues within date range for time-based analytics
-      let issuesQuery = supabase
-        .from('issues')
-        .select('*, assignee:profiles!issues_assignee_id_fkey(user_id, full_name, email), project:projects(name)')
-        .gte('created_at', dateRange.from.toISOString())
-        .lte('created_at', dateRange.to.toISOString());
+      let issuesQuery = (supabase as any)
+        .from('workspace_report_facts')
+        .select('*')
+        .gte('created_at', format(dateRange.from, 'yyyy-MM-dd'))
+        .lte('created_at', format(dateRange.to, 'yyyy-MM-dd'));
       
       if (selectedProject !== 'all') {
         issuesQuery = issuesQuery.eq('project_id', selectedProject);
       }
       
-      const { data: issuesData } = await issuesQuery;
+      const { data: rangeFacts } = await issuesQuery;
 
       // Fetch time logs for team performance
-      let timeLogsQuery = supabase
-        .from('time_logs')
-        .select('*, user:profiles(user_id, full_name, email), issue:issues(project_id, status, created_at, updated_at)')
+      let timeLogsQuery = (supabase as any)
+        .from('workspace_time_log_totals')
+        .select('user_id, logged_date, hours_logged')
         .gte('logged_date', format(dateRange.from, 'yyyy-MM-dd'))
         .lte('logged_date', format(dateRange.to, 'yyyy-MM-dd'));
 
@@ -189,6 +192,19 @@ const Reports = () => {
       const { data: profilesData } = await supabase
         .from('profiles')
         .select('user_id, full_name, email');
+
+      // Reporting facts contain counts and measurements, never task IDs or titles.
+      // Expand counts for the existing chart calculations.
+      const expandFacts = (facts: any[] | null) => (facts || []).flatMap(fact =>
+        Array.from({ length: Number(fact.task_count) }, () => ({
+          ...fact,
+          id: null,
+          title: 'Task details restricted',
+          project: { name: projectsData?.find(project => project.id === fact.project_id)?.name || 'Project' },
+          assignee: profilesData?.find(profile => profile.user_id === fact.assignee_id) || null,
+        })));
+      const allIssuesData = expandFacts(allFacts);
+      const issuesData = expandFacts(rangeFacts);
 
       // Calculate comprehensive metrics
       const completedIssues = allIssuesData?.filter(issue => issue.status === 'done') || [];

@@ -17,6 +17,7 @@ import { projectPath } from '@/lib/utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { format } from 'date-fns';
+import { useWorkspace } from '@/hooks/useWorkspace';
 
 interface Project {
   id: string;
@@ -43,10 +44,13 @@ interface Project {
 
 const Projects = () => {
   const { user } = useAuth();
+  const { role } = useWorkspace();
+  const canCreateProject = ['superadmin', 'admin', 'manager'].includes(role ?? '');
   const { isAdmin } = useAdminCheck();
   const { canManageAll } = useUserRoles();
   const { toast } = useToast();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [accessibleIds, setAccessibleIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<string | null>(null);
@@ -69,20 +73,24 @@ const Projects = () => {
 
       if (projectsError) throw projectsError;
 
+      const { data: memberships } = await (supabase as any)
+        .from('project_memberships').select('project_id').eq('user_id', user?.id);
+      setAccessibleIds((memberships ?? []).map((row: { project_id: string }) => row.project_id));
+
       // Fetch issue stats for each project
-      const { data: issuesData } = await supabase
-        .from('issues')
-        .select('project_id, status');
+      const { data: issuesData } = await (supabase as any)
+        .from('workspace_project_task_counts')
+        .select('project_id, status, task_count');
 
       const projectsWithStats = projectsData?.map(project => {
         const projectIssues = issuesData?.filter(issue => issue.project_id === project.id) || [];
-        const completedCount = projectIssues.filter(issue => issue.status === 'done').length;
-        const inProgressCount = projectIssues.filter(issue => issue.status === 'in_progress').length;
+        const completedCount = projectIssues.filter(issue => issue.status === 'done').reduce((sum, row) => sum + Number(row.task_count), 0);
+        const inProgressCount = projectIssues.filter(issue => issue.status === 'in_progress').reduce((sum, row) => sum + Number(row.task_count), 0);
 
         return {
           ...project,
           issueStats: {
-            total: projectIssues.length,
+            total: projectIssues.reduce((sum, row) => sum + Number(row.task_count), 0),
             completed: completedCount,
             inProgress: inProgressCount,
           },
@@ -101,7 +109,8 @@ const Projects = () => {
   const closedProjects = projects.filter((p) => p.status === 'closed');
 
   const canCloseProject = (project: Project) =>
-    canManageAll || project.lead_id === user?.id || project.created_by === user?.id;
+    (role === 'superadmin' || accessibleIds.includes(project.id)) &&
+    (role === 'superadmin' || canManageAll || project.lead_id === user?.id || project.created_by === user?.id);
 
   const toggleProjectStatus = async (project: Project) => {
     const nextStatus = project.status === 'closed' ? 'active' : 'closed';
@@ -126,6 +135,7 @@ const Projects = () => {
   };
 
   const renderProjectCard = (project: Project) => {
+    const locked = role !== 'superadmin' && role !== 'admin' && !accessibleIds.includes(project.id);
     const progress = project.issueStats.total > 0
       ? Math.round((project.issueStats.completed / project.issueStats.total) * 100)
       : 0;
@@ -154,6 +164,7 @@ const Projects = () => {
                       {project.status === 'closed' && (
                         <Badge variant="outline" className="text-xs">Closed</Badge>
                       )}
+                      {locked && <Badge variant="outline" className="text-xs">Project access restricted</Badge>}
                     </div>
                   </div>
                   <DropdownMenu>
@@ -166,12 +177,12 @@ const Projects = () => {
                       <DropdownMenuItem asChild>
                         <Link to={projectPath(project.id, project.name)}>View Project</Link>
                       </DropdownMenuItem>
-                      <DropdownMenuItem asChild>
+                      {!locked && <DropdownMenuItem asChild>
                         <Link to={projectPath(project.id, project.name)}>Open Board</Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem asChild>
+                      </DropdownMenuItem>}
+                      {!locked && <DropdownMenuItem asChild>
                         <Link to={`/app/projects/${project.id}/settings`}>Settings</Link>
-                      </DropdownMenuItem>
+                      </DropdownMenuItem>}
                       {canCloseProject(project) && (
                         <>
                           <DropdownMenuSeparator />
@@ -190,7 +201,7 @@ const Projects = () => {
                           </DropdownMenuItem>
                         </>
                       )}
-                      {isAdmin && (
+                      {(role === 'superadmin' || (isAdmin && !locked)) && (
                         <>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
@@ -216,7 +227,7 @@ const Projects = () => {
               </CardHeader>
               
               <CardContent className="space-y-4">
-                <div className="space-y-2">
+                {!locked && <div className="space-y-2">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground">Progress</span>
                     <span className="font-medium">{progress}%</span>
@@ -226,7 +237,7 @@ const Projects = () => {
                     <span>{project.issueStats.completed} completed</span>
                     <span>{project.issueStats.total} total issues</span>
                   </div>
-                </div>
+                </div>}
 
                 <div className="flex items-center justify-between text-sm">
                   <div className="flex items-center space-x-2">
@@ -334,12 +345,12 @@ const Projects = () => {
             Manage and track your projects across your organization
           </p>
         </div>
-        <Button asChild>
+        {canCreateProject && <Button asChild>
           <Link to="/app/projects/new">
             <Plus className="mr-2 h-4 w-4" />
             New Project
           </Link>
-        </Button>
+        </Button>}
       </div>
 
       <Tabs defaultValue="active" className="w-full">
@@ -363,14 +374,14 @@ const Projects = () => {
               </div>
               <h3 className="mt-4 text-lg font-semibold">No active projects</h3>
               <p className="mt-2 max-w-sm text-sm text-muted-foreground">
-                Create a new project or reopen a closed one to get started.
+                {canCreateProject ? 'Create a new project or reopen a closed one to get started.' : 'No active projects are available right now.'}
               </p>
-              <Button className="mt-4" asChild>
+              {canCreateProject && <Button className="mt-4" asChild>
                 <Link to="/app/projects/new">
                   <Plus className="mr-2 h-4 w-4" />
                   Create a project
                 </Link>
-              </Button>
+              </Button>}
             </div>
           ) : (
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">

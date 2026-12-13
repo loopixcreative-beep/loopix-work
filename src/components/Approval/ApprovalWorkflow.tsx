@@ -15,6 +15,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { useWorkspace } from "@/hooks/useWorkspace";
 
 interface ApprovalWorkflowProps {
   issueId: string;
@@ -38,6 +39,9 @@ export function ApprovalWorkflow({
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const { role } = useWorkspace();
+  const canRequest = role !== 'stakeholder' && role !== 'intern';
+  const canApprove = role === 'superadmin' || role === 'admin' || role === 'manager' || role === 'project_lead' || role === 'stakeholder';
 
   const getStatusBadge = () => {
     switch (currentStatus) {
@@ -179,7 +183,7 @@ export function ApprovalWorkflow({
         )}
 
         <div className="flex gap-2">
-          {currentStatus === "draft" && (
+          {currentStatus === "draft" && canRequest && (
             <Button
               onClick={requestApproval}
               disabled={loading}
@@ -190,7 +194,7 @@ export function ApprovalWorkflow({
             </Button>
           )}
 
-          {currentStatus === "pending_approval" && (
+          {currentStatus === "pending_approval" && canApprove && (
             <>
               <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogTrigger asChild>

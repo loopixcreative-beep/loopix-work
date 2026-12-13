@@ -29,6 +29,9 @@ const ROLE_LABELS: Record<WorkspaceRole, string> = {
   admin: 'Admin',
   manager: 'Manager',
   employee: 'Employee',
+  intern: 'Intern',
+  project_lead: 'Project Lead',
+  stakeholder: 'Stakeholder',
 };
 
 export const WorkspaceSettingsTab = () => {
@@ -170,7 +173,10 @@ export const WorkspaceSettingsTab = () => {
                           <SelectContent>
                             <SelectItem value="admin">Admin</SelectItem>
                             <SelectItem value="manager">Manager</SelectItem>
+                            <SelectItem value="project_lead">Project Lead</SelectItem>
                             <SelectItem value="employee">Employee</SelectItem>
+                            <SelectItem value="intern">Intern</SelectItem>
+                            <SelectItem value="stakeholder">Stakeholder</SelectItem>
                           </SelectContent>
                         </Select>
                       ) : (

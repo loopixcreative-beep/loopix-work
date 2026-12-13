@@ -16,7 +16,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { projectPath } from '@/lib/utils';
-import { format, differenceInCalendarDays, subDays, isSameDay } from 'date-fns';
+import { format, differenceInCalendarDays, subDays } from 'date-fns';
 import {
   PieChart, Pie, Cell, ResponsiveContainer, Legend, BarChart, Bar, XAxis, YAxis,
   Tooltip, CartesianGrid, AreaChart, Area, RadialBarChart, RadialBar, PolarAngleAxis,
@@ -62,6 +62,8 @@ interface TeamMember {
 
 interface UpcomingTask {
   id: string;
+  project_id?: string;
+  restricted?: boolean;
   title: string;
   due_date: string;
   priority: string;
@@ -92,7 +94,8 @@ const initials = (name?: string | null, email?: string) =>
 
 const Dashboard = () => {
   const { user } = useAuth();
-  const { workspace } = useWorkspace();
+  const { workspace, role } = useWorkspace();
+  const canCreateProject = ['superadmin', 'admin', 'manager'].includes(role ?? '');
   const [stats, setStats] = useState<DashboardStats>({
     totalProjects: 0, totalIssues: 0, completedIssues: 0, inProgressIssues: 0,
     reviewIssues: 0, todoIssues: 0, overdueIssues: 0, myTasks: 0, myOpenTasks: 0,
@@ -109,40 +112,50 @@ const Dashboard = () => {
 
   useEffect(() => {
     if (user) fetchDashboardData();
-  }, [user]);
+  }, [user, role]);
 
   const fetchDashboardData = async () => {
     try {
-      const [{ data: projects }, { data: issues }, { data: profiles }] = await Promise.all([
+      const [{ data: rawProjects }, { data: issues }, { data: profiles }, { data: workspaceCounts }, { data: dashboardMetrics }, { data: deadlineCounts }] = await Promise.all([
         supabase.from('projects').select('*').order('created_at', { ascending: false }),
-        supabase.from('issues').select('*, project:projects(name, key)'),
+        (supabase as any).from('workspace_issue_cards').select('*'),
         supabase.from('profiles').select('id, user_id, full_name, email, avatar_url, coin_points'),
+        (supabase as any).from('workspace_project_task_counts').select('project_id,status,task_count'),
+        (supabase as any).from('workspace_dashboard_metrics').select('metric,bucket,project_id,user_id,task_count'),
+        (supabase as any).from('workspace_deadline_counts').select('project_id,due_day,task_count'),
       ]);
+      const projects = rawProjects;
 
       const all = issues || [];
+      const metrics: any[] = dashboardMetrics || [];
+      const metricCount = (metric: string, bucket?: string, projectId?: string, userId?: string) => metrics
+        .filter(row => row.metric === metric && (bucket === undefined || row.bucket === bucket) &&
+          (projectId === undefined || row.project_id === projectId) && (userId === undefined || row.user_id === userId))
+        .reduce((sum, row) => sum + Number(row.task_count), 0);
       const now = new Date();
       const weekAgo = subDays(now, 7);
       const isOverdue = (i: any) => i.due_date && new Date(i.due_date) < now && i.status !== 'done';
 
-      const completedIssues = all.filter(i => i.status === 'done').length;
-      const inProgressIssues = all.filter(i => i.status === 'in_progress').length;
-      const reviewIssues = all.filter(i => i.status === 'review').length;
-      const todoIssues = all.filter(i => i.status === 'to_do').length;
+      const countStatus = (status: string) => (workspaceCounts || []).filter((row: any) => row.status === status).reduce((sum: number, row: any) => sum + Number(row.task_count), 0);
+      const completedIssues = countStatus('done');
+      const inProgressIssues = countStatus('in_progress');
+      const reviewIssues = countStatus('review');
+      const todoIssues = countStatus('to_do');
       const myIssues = all.filter(i => i.assignee_id === user?.id);
 
       setStats({
         totalProjects: projects?.length || 0,
-        totalIssues: all.length,
+        totalIssues: (workspaceCounts || []).reduce((sum: number, row: any) => sum + Number(row.task_count), 0),
         completedIssues,
         inProgressIssues,
         reviewIssues,
         todoIssues,
-        overdueIssues: all.filter(isOverdue).length,
+        overdueIssues: metricCount('overdue_project'),
         myTasks: myIssues.length,
         myOpenTasks: myIssues.filter(i => i.status !== 'done').length,
         coinPoints: profiles?.find(p => p.user_id === user?.id)?.coin_points || 0,
-        completedThisWeek: all.filter(i => i.status === 'done' && i.updated_at && new Date(i.updated_at) >= weekAgo).length,
-        createdThisWeek: all.filter(i => i.created_at && new Date(i.created_at) >= weekAgo).length,
+        completedThisWeek: metrics.filter(row => row.metric === 'completed_day' && new Date(row.bucket) >= weekAgo).reduce((sum, row) => sum + Number(row.task_count), 0),
+        createdThisWeek: metrics.filter(row => row.metric === 'created_day' && new Date(row.bucket) >= weekAgo).reduce((sum, row) => sum + Number(row.task_count), 0),
       });
 
       setStatusData([
@@ -155,14 +168,14 @@ const Dashboard = () => {
       const prioOrder = ['critical', 'high', 'medium', 'low'];
       setPriorityData(
         prioOrder
-          .map(p => ({ name: p.charAt(0).toUpperCase() + p.slice(1), value: all.filter(i => i.priority === p).length }))
+          .map(p => ({ name: p.charAt(0).toUpperCase() + p.slice(1), value: metricCount('priority', p) }))
           .filter(d => d.value > 0)
       );
 
       const typeCount: Record<string, number> = {};
-      all.forEach(i => {
-        const t = String(i.issue_type || 'task').replace(/_/g, ' ');
-        typeCount[t] = (typeCount[t] || 0) + 1;
+      metrics.filter(row => row.metric === 'type').forEach(row => {
+        const t = String(row.bucket || 'task').replace(/_/g, ' ');
+        typeCount[t] = (typeCount[t] || 0) + Number(row.task_count);
       });
       setTypeData(Object.entries(typeCount).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, 6));
 
@@ -171,25 +184,27 @@ const Dashboard = () => {
         const day = subDays(now, 13 - idx);
         return {
           day: format(day, 'MMM d'),
-          created: all.filter(i => i.created_at && isSameDay(new Date(i.created_at), day)).length,
-          completed: all.filter(i => i.status === 'done' && i.updated_at && isSameDay(new Date(i.updated_at), day)).length,
+          created: metricCount('created_day', format(day, 'yyyy-MM-dd')),
+          completed: metricCount('completed_day', format(day, 'yyyy-MM-dd')),
         };
       });
       setTrendData(trend);
 
       // Team workload
       const members = (profiles || []).map(p => {
-        const mine = all.filter(i => i.assignee_id === p.user_id);
+        const assigned = metrics.filter(row => row.metric === 'workload' && row.user_id === p.user_id);
+        const taskCount = assigned.reduce((sum, row) => sum + Number(row.task_count), 0);
+        const done = assigned.filter(row => row.bucket === 'done').reduce((sum, row) => sum + Number(row.task_count), 0);
         return {
           id: p.id,
           user_id: p.user_id,
           full_name: p.full_name || p.email,
           email: p.email,
           avatar_url: p.avatar_url,
-          taskCount: mine.length,
-          done: mine.filter(i => i.status === 'done').length,
-          active: mine.filter(i => i.status !== 'done').length,
-          overdue: mine.filter(isOverdue).length,
+          taskCount,
+          done,
+          active: taskCount - done,
+          overdue: metricCount('overdue_member', undefined, undefined, p.user_id),
           coin_points: p.coin_points || 0,
         };
       }).sort((a, b) => b.taskCount - a.taskCount);
@@ -198,10 +213,9 @@ const Dashboard = () => {
       // Upcoming deadlines — all open tasks with a due date (next 30 days + overdue)
       const horizon = new Date();
       horizon.setDate(horizon.getDate() + 30);
+      const accessibleProjectIds = new Set(all.map(i => i.project_id));
       const upcoming = all
         .filter(i => i.due_date && i.status !== 'done' && new Date(i.due_date) <= horizon)
-        .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())
-        .slice(0, 8)
         .map(i => {
           const assignee = profiles?.find(p => p.user_id === i.assignee_id);
           return {
@@ -215,20 +229,36 @@ const Dashboard = () => {
             assignee_avatar: assignee?.avatar_url || null,
           };
         });
-      setUpcomingTasks(upcoming);
+      const restrictedDeadlines = (deadlineCounts || [])
+        .filter((row: any) => !accessibleProjectIds.has(row.project_id) && new Date(row.due_day) <= horizon)
+        .map((row: any) => ({
+          id: `${row.project_id}:${row.due_day}`,
+          project_id: row.project_id,
+          restricted: true,
+          title: `${row.task_count} ${Number(row.task_count) === 1 ? 'task' : 'tasks'} due`,
+          due_date: row.due_day,
+          priority: '',
+          status: '',
+          project_name: projects?.find(project => project.id === row.project_id)?.name || 'Project',
+          assignee_name: null,
+          assignee_avatar: null,
+        }));
+      setUpcomingTasks([...upcoming, ...restrictedDeadlines]
+        .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime()).slice(0, 8));
 
       if (projects) {
         setRecentProjects(projects.slice(0, 6).map(project => {
-          const pi = all.filter(i => i.project_id === project.id);
-          const done = pi.filter(i => i.status === 'done').length;
+          const counts = (workspaceCounts || []).filter((row: any) => row.project_id === project.id);
+          const total = counts.reduce((sum: number, row: any) => sum + Number(row.task_count), 0);
+          const done = counts.filter((row: any) => row.status === 'done').reduce((sum: number, row: any) => sum + Number(row.task_count), 0);
           return {
             id: project.id,
             name: project.name,
             key: project.key,
             type: project.type,
-            progress: pi.length ? Math.round((done / pi.length) * 100) : 0,
-            issueCount: pi.length,
-            overdue: pi.filter(isOverdue).length,
+            progress: total ? Math.round((done / total) * 100) : 0,
+            issueCount: total,
+            overdue: metricCount('overdue_project', undefined, project.id),
           };
         }));
       }
@@ -297,9 +327,9 @@ const Dashboard = () => {
             <Button variant="secondary" asChild>
               <Link to="/app/issues/new"><Plus className="mr-2 h-4 w-4" />New Task</Link>
             </Button>
-            <Button variant="secondary" asChild>
+            {canCreateProject && <Button variant="secondary" asChild>
               <Link to="/app/projects/new"><FolderKanban className="mr-2 h-4 w-4" />New Project</Link>
-            </Button>
+            </Button>}
           </div>
 
         </div>
@@ -470,7 +500,7 @@ const Dashboard = () => {
               <div className="flex flex-col items-center justify-center py-8 text-center">
                 <TrendingUp className="mb-4 h-12 w-12 text-muted-foreground" />
                 <h3 className="mb-2 text-lg font-semibold">No projects yet</h3>
-                <Button asChild><Link to="/app/projects/new"><Plus className="mr-2 h-4 w-4" />Create Project</Link></Button>
+                {canCreateProject && <Button asChild><Link to="/app/projects/new"><Plus className="mr-2 h-4 w-4" />Create Project</Link></Button>}
               </div>
             ) : (
               <div className="divide-y">
@@ -520,7 +550,7 @@ const Dashboard = () => {
                   const late = days < 0;
                   return (
                     <li key={task.id}>
-                      <Link to={`/app/issues/${task.id}`} className="flex items-center gap-3 py-3 transition-colors hover:bg-muted/50">
+                      <Link to={task.restricted ? projectPath(task.project_id!, task.project_name) : `/app/issues/${task.id}`} className="flex items-center gap-3 py-3 transition-colors hover:bg-muted/50">
                         <div className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-lg border ${late ? 'border-destructive/30 bg-destructive/10 text-destructive' : 'border-primary/30 bg-primary/10 text-primary'}`}>
                           <span className="text-xs font-semibold uppercase leading-none">{format(new Date(task.due_date), 'MMM')}</span>
                           <span className="text-base font-bold leading-none">{format(new Date(task.due_date), 'd')}</span>
@@ -533,7 +563,7 @@ const Dashboard = () => {
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                          <Badge variant="outline" className={`text-xs capitalize ${priorityTone(task.priority)}`}>{task.priority}</Badge>
+                          {!task.restricted && <Badge variant="outline" className={`text-xs capitalize ${priorityTone(task.priority)}`}>{task.priority}</Badge>}
                           <Avatar className="h-7 w-7">
                             <AvatarImage src={task.assignee_avatar || undefined} alt={task.assignee_name || 'Unassigned'} />
                             <AvatarFallback className="text-xs">{initials(task.assignee_name, '?')}</AvatarFallback>
@@ -634,9 +664,9 @@ const Dashboard = () => {
           <CardDescription>Common tasks and shortcuts</CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Button variant="outline" className="w-full justify-start" asChild>
+          {canCreateProject && <Button variant="outline" className="w-full justify-start" asChild>
             <Link to="/app/projects/new"><Plus className="mr-2 h-4 w-4" />Create Project</Link>
-          </Button>
+          </Button>}
           <Button variant="outline" className="w-full justify-start" asChild>
             <Link to="/app/content-calendar"><Calendar className="mr-2 h-4 w-4" />Content Calendar</Link>
           </Button>

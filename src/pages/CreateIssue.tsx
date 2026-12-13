@@ -16,6 +16,8 @@ import { ArrowLeft, Calendar as CalendarIcon, X } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { accessibleProjectIds } from '@/lib/projectAccess';
 import { useToast } from '@/hooks/use-toast';
 import { friendlyErrorMessage } from '@/lib/errors';
 import { projectPath, cn } from '@/lib/utils';
@@ -43,6 +45,8 @@ interface Profile {
 const CreateIssue = () => {
   const { projectId } = useParams();
   const { user } = useAuth();
+  const { role } = useWorkspace();
+  const canAssign = role === 'superadmin' || role === 'admin' || role === 'manager' || role === 'project_lead';
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -70,9 +74,10 @@ const CreateIssue = () => {
   const watchedAssignees = form.watch('assigneeIds') || [];
 
   useEffect(() => {
-    fetchProfiles();
     fetchProjects();
-  }, []);
+  }, [user?.id, role]);
+
+  useEffect(() => { void fetchProfiles(); }, [selectedProjectId]);
 
   useEffect(() => {
     if (projectId) {
@@ -84,9 +89,16 @@ const CreateIssue = () => {
 
   const fetchProfiles = async () => {
     try {
+      if (!selectedProjectId) { setProfiles([]); return; }
+      const { data: roster, error: rosterError } = await (supabase as any)
+        .from('project_memberships').select('user_id').eq('project_id', selectedProjectId);
+      if (rosterError) throw rosterError;
+      const ids = (roster ?? []).map((row: { user_id: string }) => row.user_id);
+      if (!ids.length) { setProfiles([]); return; }
       const { data, error } = await supabase
         .from('profiles')
         .select('user_id, full_name, email')
+        .in('user_id', ids)
         .order('full_name');
 
       if (error) throw error;
@@ -104,7 +116,8 @@ const CreateIssue = () => {
         .order('name');
 
       if (error) throw error;
-      setProjects(data || []);
+      const accessible = await accessibleProjectIds(user?.id, role);
+      setProjects((data || []).filter(project => accessible === null || accessible.has(project.id)));
     } catch (error) {
       console.error('Error fetching projects:', error);
     }
@@ -151,7 +164,7 @@ const CreateIssue = () => {
           issue_type: values.issueType,
           priority: values.priority,
           status: values.status,
-          assignee_id: values.assigneeIds && values.assigneeIds.length > 0 ? values.assigneeIds[0] : null,
+          assignee_id: canAssign && values.assigneeIds && values.assigneeIds.length > 0 ? values.assigneeIds[0] : null,
           reporter_id: user?.id,
           project_id: selectedProjectId,
           due_date: values.dueDate?.toISOString(),
@@ -165,7 +178,7 @@ const CreateIssue = () => {
       if (error) throw error;
 
       // Add multiple assignees to issue_assignees table
-      if (values.assigneeIds && values.assigneeIds.length > 0 && issue) {
+      if (canAssign && values.assigneeIds && values.assigneeIds.length > 0 && issue) {
         const assigneeRecords = values.assigneeIds.map(userId => ({
           issue_id: issue.id,
           user_id: userId,
@@ -375,7 +388,7 @@ const CreateIssue = () => {
                     )}
                   />
 
-                  <FormField
+                  {canAssign && <FormField
                     control={form.control}
                     name="assigneeIds"
                     render={({ field }) => (
@@ -406,7 +419,7 @@ const CreateIssue = () => {
                         <FormMessage />
                       </FormItem>
                     )}
-                  />
+                  />}
 
                   <FormField
                     control={form.control}

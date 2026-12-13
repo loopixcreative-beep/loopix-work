@@ -7,6 +7,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { projectPath } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { accessibleProjectIds } from '@/lib/projectAccess';
 
 interface SearchResult {
   id: string;
@@ -19,6 +22,8 @@ interface SearchResult {
 }
 
 export const GlobalSearch = ({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) => {
+  const { user } = useAuth();
+  const { role } = useWorkspace();
   const [searchQuery, setSearchQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -45,10 +50,10 @@ export const GlobalSearch = ({ open, onOpenChange }: { open: boolean; onOpenChan
         .limit(5);
 
       // Search issues/tasks
-      const { data: issues } = await supabase
-        .from('issues')
-        .select('id, title, description, status, priority, project:projects(name, id)')
-        .or(`title.ilike.${searchTerm},description.ilike.${searchTerm}`)
+      const { data: issues } = await (supabase as any)
+        .from('workspace_issue_cards')
+        .select('id, title, status, priority, project')
+        .ilike('title', searchTerm)
         .limit(10);
 
       const projectResults: SearchResult[] = projects?.map(p => ({
@@ -62,7 +67,7 @@ export const GlobalSearch = ({ open, onOpenChange }: { open: boolean; onOpenChan
         id: i.id,
         type: 'task' as const,
         title: i.title,
-        description: i.description || undefined,
+        description: undefined,
         status: i.status,
         priority: i.priority,
         projectName: i.project?.name,

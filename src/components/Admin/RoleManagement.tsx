@@ -1,269 +1,68 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { Shield } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { friendlyErrorMessage } from '@/lib/errors';
-import { supabase } from '@/integrations/supabase/client';
-import { Shield, UserPlus, Trash2 } from 'lucide-react';
+import { useAuth } from '@/hooks/useAuth';
+import { useWorkspace, type WorkspaceRole } from '@/hooks/useWorkspace';
 
-interface UserRole {
-  id: string;
-  user_id: string;
-  role: string;
-  profile: {
-    full_name: string;
-    email: string;
-  };
-}
+const roles: { role: WorkspaceRole; label: string; permissions: string[] }[] = [
+  { role: 'intern', label: 'Intern', permissions: ['View workspace dashboards and assigned projects', 'Update status of assigned tasks', 'Comment and log time', 'No project or role management'] },
+  { role: 'employee', label: 'Employee', permissions: ['Create tasks', 'Update own / assigned tasks', 'Upload media', 'View own analytics'] },
+  { role: 'project_lead', label: 'Project Lead', permissions: ['Coordinate tasks in projects you lead', 'Assign work to project members', 'Review and approve content', 'View project reports'] },
+  { role: 'admin', label: 'Admin', permissions: ['Manage roles & permissions', 'Create / delete projects', 'Manage all tasks & members', 'Full analytics & reports'] },
+  { role: 'manager', label: 'Manager', permissions: ['Create projects & tasks', 'Assign work to members', 'Approve content', 'View reports'] },
+  { role: 'stakeholder', label: 'Stakeholder', permissions: ['Read-only project access', 'Comment & approve content', 'View reports'] },
+];
+const labelFor = (role: WorkspaceRole) => role === 'superadmin' ? 'Superadmin' : roles.find(item => item.role === role)?.label || role;
 
 export const RoleManagement = () => {
+  const { user } = useAuth();
   const { toast } = useToast();
-  const [userRoles, setUserRoles] = useState<UserRole[]>([]);
-  const [availableUsers, setAvailableUsers] = useState<any[]>([]);
-  const [selectedUserId, setSelectedUserId] = useState('');
-  const [selectedRole, setSelectedRole] = useState('employee');
-  const [loading, setLoading] = useState(false);
+  const { workspace, role, members, membersLoading, refreshMembers, updateMemberRole } = useWorkspace();
+  const [busy, setBusy] = useState<string | null>(null);
+  const canManage = role === 'superadmin' || role === 'admin';
 
-  useEffect(() => {
-    fetchUserRoles();
-    fetchAvailableUsers();
-  }, []);
+  useEffect(() => { if (workspace) void refreshMembers(); }, [workspace?.id, refreshMembers]);
 
-  const fetchUserRoles = async () => {
-    try {
-      const { data: rolesData, error } = await supabase
-        .from('user_roles')
-        .select('*')
-        .order('role');
-
-      if (error) throw error;
-
-      // Fetch profiles for each role
-      if (rolesData && rolesData.length > 0) {
-        const userIds = rolesData.map(r => r.user_id);
-        const { data: profilesData } = await supabase
-          .from('profiles')
-          .select('user_id, full_name, email')
-          .in('user_id', userIds);
-
-        const rolesWithProfiles = rolesData.map(role => ({
-          ...role,
-          profile: profilesData?.find(p => p.user_id === role.user_id) || { full_name: '', email: '' }
-        }));
-
-        setUserRoles(rolesWithProfiles as any);
-      } else {
-        setUserRoles([]);
-      }
-    } catch (error) {
-      console.error('Error fetching user roles:', error);
-    }
+  const changeRole = async (memberId: string, nextRole: WorkspaceRole) => {
+    setBusy(memberId);
+    const result = await updateMemberRole(memberId, nextRole);
+    setBusy(null);
+    toast(result.error
+      ? { title: 'Could not change role', description: result.error, variant: 'destructive' }
+      : { title: 'Role updated', description: 'The member now has one current workspace role.' });
   };
 
-  const fetchAvailableUsers = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('user_id, full_name, email')
-        .order('full_name');
-
-      if (error) throw error;
-      setAvailableUsers(data || []);
-    } catch (error) {
-      console.error('Error fetching users:', error);
-    }
-  };
-
-  const addRole = async () => {
-    if (!selectedUserId || !selectedRole) {
-      toast({
-        title: 'Error',
-        description: 'Please select a user and role',
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const { error } = await supabase
-        .from('user_roles')
-        .insert([{ user_id: selectedUserId, role: selectedRole as any }]);
-
-      if (error) throw error;
-
-      toast({
-        title: 'Role Added',
-        description: 'User role has been added successfully',
-      });
-
-      fetchUserRoles();
-      setSelectedUserId('');
-      setSelectedRole('employee');
-    } catch (error: any) {
-      toast({
-        title: 'Error',
-        description: friendlyErrorMessage(error),
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const removeRole = async (roleId: string) => {
-    setLoading(true);
-    try {
-      const { error } = await supabase
-        .from('user_roles')
-        .delete()
-        .eq('id', roleId);
-
-      if (error) throw error;
-
-      toast({
-        title: 'Role Removed',
-        description: 'User role has been removed successfully',
-      });
-
-      fetchUserRoles();
-    } catch (error: any) {
-      toast({
-        title: 'Error',
-        description: friendlyErrorMessage(error),
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getRoleBadgeColor = (role: string) => {
-    switch (role) {
-      case 'admin':
-        return 'bg-brand-orange/15 text-brand-orange border border-brand-orange/30';
-      case 'manager':
-        return 'bg-primary/15 text-primary border border-primary/30';
-      case 'stakeholder':
-        return 'bg-chart-5/15 text-chart-5 border border-chart-5/30';
-      default:
-        return 'bg-muted text-muted-foreground border border-border';
-    }
-  };
-
-  const PERMISSIONS: { role: string; label: string; perms: string[] }[] = [
-    { role: 'admin', label: 'Admin', perms: ['Manage roles & permissions', 'Create / delete projects', 'Manage all tasks & members', 'Full analytics & reports'] },
-    { role: 'manager', label: 'Manager', perms: ['Create projects & tasks', 'Assign work to members', 'Approve content', 'View reports'] },
-    { role: 'employee', label: 'Employee', perms: ['Create tasks', 'Update own / assigned tasks', 'Upload media', 'View own analytics'] },
-    { role: 'stakeholder', label: 'Stakeholder', perms: ['Read-only project access', 'Comment & approve content', 'View reports'] },
-  ];
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Shield className="h-5 w-5" />
-          Roles & Permissions
-        </CardTitle>
-        <CardDescription>
-          Assign roles to members — admin, manager, employee or stakeholder. Permissions are enforced at the database level.
-        </CardDescription>
-      </CardHeader>
-
-      <CardContent className="space-y-6">
-        {/* Add Role Section */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:gap-4">
-          <div className="flex-1">
-            <Select value={selectedUserId} onValueChange={setSelectedUserId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select user" />
-              </SelectTrigger>
-              <SelectContent>
-                {availableUsers.map((user) => (
-                  <SelectItem key={user.user_id} value={user.user_id}>
-                    {user.full_name || user.email}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="sm:w-44">
-            <Select value={selectedRole} onValueChange={setSelectedRole}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="admin">Admin</SelectItem>
-                <SelectItem value="manager">Manager</SelectItem>
-                <SelectItem value="employee">Employee</SelectItem>
-                <SelectItem value="stakeholder">Stakeholder</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <Button onClick={addRole} disabled={loading}>
-            <UserPlus className="mr-2 h-4 w-4" />
-            Add Role
-          </Button>
-        </div>
-
-
-        {/* Current Roles List */}
+  return <Card>
+    <CardHeader>
+      <CardTitle className="flex items-center gap-2"><Shield className="h-5 w-5" />Roles & Permissions</CardTitle>
+      <CardDescription>Each member has one current role in this workspace. Project membership still controls which task details they can open.</CardDescription>
+    </CardHeader>
+    <CardContent className="space-y-7">
+      <section className="space-y-3">
+        <h3 className="font-medium">Current roles</h3>
+        {membersLoading && <p className="text-sm text-muted-foreground">Loading members…</p>}
+        {!membersLoading && members.length === 0 && <p className="text-sm text-muted-foreground">No workspace members yet.</p>}
         <div className="space-y-2">
-          <h4 className="font-medium">Current Roles</h4>
-          {userRoles.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No roles assigned yet</p>
-          ) : (
-            <div className="space-y-2">
-              {userRoles.map((userRole) => (
-                <div
-                  key={userRole.id}
-                  className="flex items-center justify-between p-3 border rounded-lg"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="font-medium">
-                      {userRole.profile.full_name || userRole.profile.email}
-                    </span>
-                    <Badge className={getRoleBadgeColor(userRole.role)}>
-                      {userRole.role}
-                    </Badge>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => removeRole(userRole.id)}
-                    disabled={loading}
-                  >
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
+          {members.map(member => <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0"><p className="font-medium">{member.full_name || member.email}</p><p className="truncate text-xs text-muted-foreground">{member.email}</p></div>
+            {canManage && member.user_id !== user?.id && member.role !== 'superadmin'
+              ? <Select value={member.role} disabled={busy === member.id} onValueChange={value => void changeRole(member.id, value as WorkspaceRole)}>
+                  <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+                  <SelectContent>{roles.map(item => <SelectItem key={item.role} value={item.role}>{item.label}</SelectItem>)}</SelectContent>
+                </Select>
+              : <Badge variant="secondary">{labelFor(member.role)}</Badge>}
+          </div>)}
         </div>
-
-        {/* Permission matrix */}
-        <div className="space-y-3">
-          <h4 className="font-medium">What each role can do</h4>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {PERMISSIONS.map((p) => (
-              <div key={p.role} className="rounded-xl border bg-gradient-to-br from-muted/40 to-transparent p-4">
-                <Badge className={getRoleBadgeColor(p.role)}>{p.label}</Badge>
-                <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
-                  {p.perms.map((perm) => (
-                    <li key={perm} className="flex items-start gap-2">
-                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-orange" />
-                      {perm}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
+      </section>
+      <section className="space-y-3">
+        <h3 className="font-medium">What each role can do</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {roles.map(item => <div key={item.role} className="rounded-xl border p-4"><Badge variant="secondary">{item.label}</Badge><ul className="mt-3 list-inside list-disc space-y-1 text-sm text-muted-foreground">{item.permissions.map(permission => <li key={permission}>{permission}</li>)}</ul></div>)}
         </div>
-      </CardContent>
-
-    </Card>
-  );
+      </section>
+    </CardContent>
+  </Card>;
 };

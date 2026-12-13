@@ -8,6 +8,7 @@ import { useUserRoles } from '@/hooks/useUserRoles';
 import { useToast } from '@/hooks/use-toast';
 import { friendlyErrorMessage } from '@/lib/errors';
 import { useAuth } from '@/hooks/useAuth';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ArrowLeft, Plus, Settings, Users, Calendar, BarChart3 } from 'lucide-react';
@@ -16,7 +17,6 @@ import { supabase } from '@/integrations/supabase/client';
 import KanbanBoard from '@/components/Project/KanbanBoard';
 import IssuesList from '@/components/Project/IssuesList';
 import SprintManagement from '@/components/Project/SprintManagement';
-import ProjectInvitations from '@/components/Project/ProjectInvitations';
 import ProjectMembers from '@/components/Project/ProjectMembers';
 import ProjectReports from '@/components/Project/ProjectReports';
 import ProjectAccount from '@/components/Project/ProjectAccount';
@@ -46,6 +46,7 @@ interface Project {
 const ProjectDetail = () => {
   const { projectId, slug } = useParams();
   const { user } = useAuth();
+  const { role } = useWorkspace();
   const { canManageAll } = useUserRoles();
   const { toast } = useToast();
   const [project, setProject] = useState<Project | null>(null);
@@ -58,7 +59,7 @@ const ProjectDetail = () => {
   }, [projectId]);
 
   const canCloseProject = () =>
-    !!project && (canManageAll || project.lead_id === user?.id || project.created_by === user?.id);
+    !!project && (role === 'superadmin' || canManageAll || project.lead_id === user?.id || project.created_by === user?.id);
 
   const toggleProjectStatus = async () => {
     if (!project) return;
@@ -298,7 +299,6 @@ const ProjectDetail = () => {
         
         <TabsContent value="team" className="space-y-4">
           <ProjectMembers projectId={project.id} leadId={project.lead_id} />
-          <ProjectInvitations projectId={project.id} />
         </TabsContent>
         
         <TabsContent value="reports" className="space-y-4">

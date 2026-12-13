@@ -1,4 +1,4 @@
-import { Home, FolderKanban, Users, User, BarChart3, Calendar as CalendarIcon, Settings, Plus, Search, ImageIcon, CalendarDays, TrendingUp, ChevronRight, Archive, Gauge, ListChecks, Timer, Megaphone, Wallet } from 'lucide-react';
+import { Home, FolderKanban, Users, User, BarChart3, Calendar as CalendarIcon, Settings, Plus, Search, ImageIcon, CalendarDays, TrendingUp, ChevronRight, Archive, Gauge, ListChecks, Timer, Megaphone, Wallet, LockKeyhole } from 'lucide-react';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { Link, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -37,6 +37,7 @@ export const AppSidebar = () => {
   const [fullName, setFullName] = useState<string>('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [projects, setProjects] = useState<{ id: string; name: string; key: string | null; status: string | null }[]>([]);
+  const [accessibleProjectIds, setAccessibleProjectIds] = useState<string[]>([]);
   const [projectsOpen, setProjectsOpen] = useState(location.pathname.startsWith('/app/projects'));
   const [closedOpen, setClosedOpen] = useState(false);
   const [noActiveSprint, setNoActiveSprint] = useState(false);
@@ -48,7 +49,7 @@ export const AppSidebar = () => {
       fetchProjects();
       checkActiveSprint();
     }
-  }, [user]);
+  }, [user, role]);
 
   const checkActiveSprint = async () => {
     const { count } = await supabase
@@ -63,11 +64,14 @@ export const AppSidebar = () => {
   }, [location.pathname]);
 
   const fetchProjects = async () => {
-    const { data } = await supabase
-      .from('projects')
-      .select('id, name, key, status')
-      .order('created_at', { ascending: false });
-    setProjects(data || []);
+    try {
+      const [{ data }, { data: memberships }] = await Promise.all([
+        supabase.from('projects').select('id, name, key, status').order('created_at', { ascending: false }),
+        (supabase as any).from('project_memberships').select('project_id').eq('user_id', user?.id),
+      ]);
+      setProjects(data || []);
+      setAccessibleProjectIds((memberships || []).map((entry: { project_id: string }) => entry.project_id));
+    } catch (error) { console.error('Could not load accessible projects:', error); setProjects([]); }
   };
 
 
@@ -198,6 +202,7 @@ export const AppSidebar = () => {
                                   <Link to={projectPath(project.id, project.name)} className="flex items-center gap-2">
                                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-chart-2" />
                                     <span className="truncate">{project.name}</span>
+                                    {!['superadmin', 'admin'].includes(role ?? '') && !accessibleProjectIds.includes(project.id) && <LockKeyhole className="ml-auto h-3 w-3 shrink-0 text-muted-foreground" aria-label="Project access restricted" />}
                                     {project.key && (
                                       <span className="ml-auto text-xs text-muted-foreground">
                                         {project.key}
@@ -247,6 +252,7 @@ export const AppSidebar = () => {
                                           >
                                             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground" />
                                             <span className="truncate">{project.name}</span>
+                                            {!['superadmin', 'admin'].includes(role ?? '') && !accessibleProjectIds.includes(project.id) && <LockKeyhole className="ml-auto h-3 w-3 shrink-0 text-muted-foreground" aria-label="Project access restricted" />}
                                           </Link>
                                         </SidebarMenuSubButton>
                                       </SidebarMenuSubItem>
@@ -272,7 +278,7 @@ export const AppSidebar = () => {
           </SidebarGroupContent>
         </SidebarGroup>
 
-        <SidebarGroup>
+        {role === 'superadmin' && <SidebarGroup>
           <SidebarGroupLabel>Quick Actions</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -286,7 +292,7 @@ export const AppSidebar = () => {
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
-        </SidebarGroup>
+        </SidebarGroup>}
       </SidebarContent>
 
       <SidebarFooter className="p-4">

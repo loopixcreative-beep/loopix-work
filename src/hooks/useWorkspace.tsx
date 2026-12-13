@@ -3,7 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { friendlyErrorMessage } from '@/lib/errors';
 
-export type WorkspaceRole = 'superadmin' | 'admin' | 'manager' | 'employee';
+export type WorkspaceRole = 'superadmin' | 'admin' | 'manager' | 'project_lead' | 'employee' | 'intern' | 'stakeholder';
 
 export interface WorkspaceMember {
   id: string;

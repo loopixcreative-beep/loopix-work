@@ -64,7 +64,7 @@ export const SprintTimeline = () => {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data } = await supabase.from('issues').select(SELECT).order('due_date', { ascending: true });
+    const { data } = await (supabase as any).from('workspace_issue_cards').select('*').order('due_date', { ascending: true });
     setRows(((data || []) as unknown as Row[]).filter((r) => r.project?.status !== 'closed'));
     setLoading(false);
   }, []);

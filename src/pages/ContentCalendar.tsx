@@ -37,8 +37,8 @@ export default function ContentCalendar() {
 
   const fetchIssues = async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("issues")
+    const { data, error } = await (supabase as any)
+      .from("workspace_issue_cards")
       .select(
         `
         id,
@@ -48,10 +48,7 @@ export default function ContentCalendar() {
         priority,
         due_date,
         approval_status,
-        projects (
-          name,
-          key
-        )
+        projects
       `
       )
       .not("due_date", "is", null)

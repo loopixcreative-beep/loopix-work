@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import ProjectMembers from '@/components/Project/ProjectMembers';
 import { ArrowLeft, Save, Trash2, Wallet } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -128,7 +129,7 @@ const ProjectSettings = () => {
   }, [projectId, fetchProject]);
 
   const handleDeleteProject = async () => {
-    if (!project || !isAdmin) return;
+    if (!project || !(isAdmin || role === 'superadmin')) return;
 
     try {
       const { error } = await supabase
@@ -200,7 +201,7 @@ const ProjectSettings = () => {
           <TabsTrigger value="automation">Automation</TabsTrigger>
           <TabsTrigger value="permissions">Permissions</TabsTrigger>
           <TabsTrigger value="account"><Wallet className="mr-2 h-4 w-4" />Account</TabsTrigger>
-          {isAdmin && <TabsTrigger value="danger">Danger Zone</TabsTrigger>}
+          {(isAdmin || role === 'superadmin') && <TabsTrigger value="danger">Danger Zone</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="general" className="space-y-4">
@@ -314,51 +315,10 @@ const ProjectSettings = () => {
         </TabsContent>
 
         <TabsContent value="permissions" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Access Control</CardTitle>
-              <CardDescription>Manage project permissions</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label>Allow Guest Comments</Label>
-                  <p className="text-sm text-muted-foreground">External users can comment on issues</p>
-                </div>
-                <Switch
-                  checked={settings.allowGuestComments}
-                  onCheckedChange={(checked) => setSettings({ ...settings, allowGuestComments: checked })}
-                />
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label>Show Progress Publicly</Label>
-                  <p className="text-sm text-muted-foreground">Project progress visible to all members</p>
-                </div>
-                <Switch
-                  checked={settings.showProgress}
-                  onCheckedChange={(checked) => setSettings({ ...settings, showProgress: checked })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Default Role for New Members</Label>
-                <Select defaultValue="employee">
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="admin">Admin</SelectItem>
-                    <SelectItem value="manager">Manager</SelectItem>
-                    <SelectItem value="employee">Employee</SelectItem>
-                    <SelectItem value="stakeholder">Stakeholder</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </CardContent>
-          </Card>
+          <ProjectMembers projectId={project.id} />
         </TabsContent>
 
-        {isAdmin && (
+        {(isAdmin || role === 'superadmin') && (
           <TabsContent value="danger" className="space-y-4">
             <Card className="border-destructive">
               <CardHeader>

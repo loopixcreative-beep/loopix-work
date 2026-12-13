@@ -47,7 +47,7 @@ export const SprintReports = ({ projectId }: Props) => {
     if (!selectedId) return;
     setLoading(true);
     const [{ data: taskRows }, { data: historyRows }] = await Promise.all([
-      supabase.from('issues').select(TASK_SELECT).eq('sprint_id', selectedId),
+      (supabase as any).from('workspace_issue_cards').select('*').eq('sprint_id', selectedId),
       supabase
         .from('sprint_task_history')
         .select('task_id, status, changed_at, story_points')

@@ -1108,7 +1108,7 @@ export type Database = {
       }
     }
     Enums: {
-      app_role: "admin" | "manager" | "employee" | "stakeholder"
+      app_role: "admin" | "manager" | "employee" | "stakeholder" | "project_lead" | "intern"
       board_status: "todo" | "in_progress" | "review" | "done"
       issue_status: "to_do" | "in_progress" | "review" | "done"
       issue_type:
@@ -1144,7 +1144,7 @@ export type Database = {
         | "it_software_integration"
       sprint_status: "planned" | "active" | "completed"
       user_role: "admin" | "manager" | "employee" | "stakeholder"
-      workspace_role: "superadmin" | "admin" | "manager" | "employee"
+      workspace_role: "superadmin" | "admin" | "manager" | "project_lead" | "employee" | "intern" | "stakeholder"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -1272,7 +1272,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["admin", "manager", "employee", "stakeholder"],
+      app_role: ["admin", "manager", "employee", "stakeholder", "project_lead", "intern"],
       board_status: ["todo", "in_progress", "review", "done"],
       issue_status: ["to_do", "in_progress", "review", "done"],
       issue_type: [

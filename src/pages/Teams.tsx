@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +61,7 @@ interface TeamMember {
 
 const Teams = () => {
   const { user } = useAuth();
+  const { members: workspaceMembers, refreshMembers } = useWorkspace();
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -77,9 +79,17 @@ const Teams = () => {
 
   useEffect(() => {
     if (user) {
+      void refreshMembers();
       fetchTeamMembers();
     }
   }, [user]);
+
+  useEffect(() => {
+    setMembers(current => current.map(member => ({
+      ...member,
+      role: workspaceMembers.find(workspaceMember => workspaceMember.user_id === member.user_id)?.role || member.role,
+    })));
+  }, [workspaceMembers]);
 
   const fetchTeamMembers = async () => {
     try {
@@ -177,7 +187,7 @@ const Teams = () => {
           full_name: profile.full_name || "Unknown",
           email: profile.email,
           avatar_url: profile.avatar_url,
-          role: profile.role,
+          role: workspaceMembers.find(member => member.user_id === profile.user_id)?.role || profile.role,
           skills: profile.skills || [],
           availability_status: profile.availability_status || "available",
           team_department: profile.team_department,

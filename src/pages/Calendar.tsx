@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { accessibleProjectIds } from '@/lib/projectAccess';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,8 +47,11 @@ interface CalendarEntry {
 
 const Calendar = () => {
   const { user } = useAuth();
+  const { role } = useWorkspace();
+  const [accessibleIds, setAccessibleIds] = useState<Set<string> | null>(new Set());
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<string>("");
+  const canEditSelectedProject = accessibleIds === null || accessibleIds.has(selectedProject);
   const [currentDate, setCurrentDate] = useState(new Date());
   const [calendarSystem, setCalendarSystem] = useState<"AD" | "BS">("AD");
   const [entries, setEntries] = useState<CalendarEntry[]>([]);
@@ -76,6 +81,10 @@ const Calendar = () => {
       fetchProjects();
     }
   }, [user]);
+
+  useEffect(() => {
+    void accessibleProjectIds(user?.id, role).then(setAccessibleIds).catch(() => setAccessibleIds(new Set()));
+  }, [user?.id, role]);
 
   useEffect(() => {
     if (selectedProject) {
@@ -146,6 +155,7 @@ const Calendar = () => {
   };
 
   const handleSaveEntry = async () => {
+    if (!canEditSelectedProject) return;
     if (!selectedDate || !entryTitle.trim()) {
       toast.error("Please provide a title");
       return;
@@ -190,6 +200,7 @@ const Calendar = () => {
   };
 
   const handleDeleteEntry = async (entryId: string) => {
+    if (!canEditSelectedProject) return;
     try {
       const { error } = await supabase
         .from("calendar_entries")
@@ -456,7 +467,7 @@ const Calendar = () => {
                       if (dayEntriesForClick.length > 0) {
                         setViewingEntry(dayEntriesForClick[0]);
                         setIsViewDialogOpen(true);
-                      } else {
+                      } else if (canEditSelectedProject) {
                         resetForm();
                         setIsDialogOpen(true);
                       }
@@ -744,7 +755,7 @@ const Calendar = () => {
                   Copy Link
                 </Button>
 
-                <div className="flex gap-2">
+                {canEditSelectedProject && <div className="flex gap-2">
                   <Button
                     variant="outline"
                     size="sm"
@@ -761,7 +772,7 @@ const Calendar = () => {
                     <Trash className="h-4 w-4 mr-2" />
                     Delete
                   </Button>
-                </div>
+                </div>}
               </div>
             </div>
           )}

@@ -76,24 +76,19 @@ export default function ContentAnalytics() {
   const fetchAnalytics = async () => {
     setLoading(true);
 
-    let query = supabase.from("issues").select(`
-      id,
-      issue_type,
-      status,
-      priority,
-      approval_status,
-      project_id,
-      created_at,
-      updated_at,
-      projects (name, key)
-    `);
+    let query = (supabase as any).from("workspace_report_facts").select(
+      "issue_type,status,priority,approval_status,project_id,created_at,updated_at,task_count"
+    );
 
 
     if (projectFilter !== "all") {
       query = query.eq("project_id", projectFilter);
     }
 
-    const { data: issues, error } = await query;
+    const [{ data: issues, error }, { data: projectRows }] = await Promise.all([
+      query,
+      supabase.from("projects").select("id,name"),
+    ]);
 
     if (error) {
       toast.error("Failed to fetch analytics");
@@ -102,38 +97,39 @@ export default function ContentAnalytics() {
     }
 
     // Calculate analytics
-    const totalIssues = issues?.length || 0;
+    const count = (rows: any[]) => rows.reduce((sum, row) => sum + Number(row.task_count), 0);
+    const facts = issues || [];
+    const totalIssues = count(facts);
     const completedIssues =
-      issues?.filter((i) => i.status === "done").length || 0;
+      count(facts.filter((i: any) => i.status === "done"));
     const pendingApproval =
-      issues?.filter((i) => i.approval_status === "pending_approval").length ||
-      0;
+      count(facts.filter((i: any) => i.approval_status === "pending_approval"));
     const approvedContent =
-      issues?.filter((i) => i.approval_status === "approved").length || 0;
+      count(facts.filter((i: any) => i.approval_status === "approved"));
 
     // Group by type
     const byType: Record<string, number> = {};
-    issues?.forEach((issue) => {
-      byType[issue.issue_type] = (byType[issue.issue_type] || 0) + 1;
+    facts.forEach((issue: any) => {
+      byType[issue.issue_type] = (byType[issue.issue_type] || 0) + Number(issue.task_count);
     });
 
     // Group by status
     const byStatus: Record<string, number> = {};
-    issues?.forEach((issue) => {
-      byStatus[issue.status] = (byStatus[issue.status] || 0) + 1;
+    facts.forEach((issue: any) => {
+      byStatus[issue.status] = (byStatus[issue.status] || 0) + Number(issue.task_count);
     });
 
     // Group by priority
     const byPriority: Record<string, number> = {};
-    issues?.forEach((issue) => {
-      byPriority[issue.priority] = (byPriority[issue.priority] || 0) + 1;
+    facts.forEach((issue: any) => {
+      byPriority[issue.priority] = (byPriority[issue.priority] || 0) + Number(issue.task_count);
     });
 
     // Group by project
     const byProject: Record<string, number> = {};
-    issues?.forEach((issue) => {
-      const projectName = issue.projects?.name || "Unknown";
-      byProject[projectName] = (byProject[projectName] || 0) + 1;
+    facts.forEach((issue: any) => {
+      const projectName = projectRows?.find(project => project.id === issue.project_id)?.name || "Unknown";
+      byProject[projectName] = (byProject[projectName] || 0) + Number(issue.task_count);
     });
 
     // 12-week delivery trend
@@ -143,12 +139,12 @@ export default function ContentAnalytics() {
         const weekStart = startOfWeek(subWeeks(now, 11 - idx));
         return {
           week: format(weekStart, "MMM d"),
-          created: (issues || []).filter(
+          created: count(facts.filter(
             (i: any) => i.created_at && isSameWeek(new Date(i.created_at), weekStart)
-          ).length,
-          completed: (issues || []).filter(
+          )),
+          completed: count(facts.filter(
             (i: any) => i.status === "done" && i.updated_at && isSameWeek(new Date(i.updated_at), weekStart)
-          ).length,
+          )),
         };
       })
     );

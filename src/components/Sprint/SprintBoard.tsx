@@ -23,9 +23,10 @@ const TASK_SELECT =
 interface Props {
   projectId: string;
   canManage: boolean;
+  canEdit: boolean;
 }
 
-export const SprintBoard = ({ projectId, canManage }: Props) => {
+export const SprintBoard = ({ projectId, canManage, canEdit }: Props) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -52,7 +53,7 @@ export const SprintBoard = ({ projectId, canManage }: Props) => {
 
     if (active) {
       const [{ data: taskRows }, { data: historyRows }] = await Promise.all([
-        supabase.from('issues').select(TASK_SELECT).eq('sprint_id', active.id),
+        (supabase as any).from('workspace_issue_cards').select('*').eq('sprint_id', active.id),
         supabase
           .from('sprint_task_history')
           .select('task_id, status, changed_at')
@@ -88,7 +89,7 @@ export const SprintBoard = ({ projectId, canManage }: Props) => {
     setOverColumn(null);
     const task = dragging;
     setDragging(null);
-    if (!task || task.board_status === status || !sprint) return;
+    if (!canEdit || !task || task.board_status === status || !sprint) return;
 
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, board_status: status } : t)));
 
@@ -290,6 +291,7 @@ export const SprintBoard = ({ projectId, canManage }: Props) => {
             <div
               key={col.key}
               onDragOver={(e) => {
+                if (!canEdit) return;
                 e.preventDefault();
                 setOverColumn(col.key);
               }}
@@ -314,7 +316,7 @@ export const SprintBoard = ({ projectId, canManage }: Props) => {
                   <SprintTaskCard
                     key={task.id}
                     task={task}
-                    draggable
+                    draggable={canEdit}
                     stale={isStale(task)}
                     onDragStart={() => setDragging(task)}
                     onDragEnd={() => setDragging(null)}

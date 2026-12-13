@@ -38,6 +38,7 @@ import { IdleActivityMonitor } from "@/components/TimeLog/IdleActivityMonitor";
 import WorkspaceSetup from "./pages/WorkspaceSetup";
 import RecoverWorkspace from "./pages/RecoverWorkspace";
 import PlatformAdmin from "./pages/PlatformAdmin";
+import { ProjectAccessGate } from "@/components/Project/ProjectAccessGate";
 
 
 const queryClient = new QueryClient();
@@ -84,6 +85,16 @@ if (needsSetup) {
 }
 
 return <MainLayout>{children}</MainLayout>;
+};
+
+const ProjectCreatorRoute = ({ children }: { children: React.ReactNode }) => {
+  const { role, loading } = useWorkspace();
+  if (loading) return <div className="p-8 text-center">Checking workspace permissions…</div>;
+  if (!['superadmin', 'admin', 'manager'].includes(role ?? '')) return <div className="mx-auto max-w-lg p-8 text-center">
+    <h1 className="text-xl font-semibold">Project creation is restricted</h1>
+    <p className="mt-2 text-muted-foreground">Please ask a workspace manager or admin to create a project.</p>
+  </div>;
+  return <>{children}</>;
 };
 
 // The workspace-setup screen itself needs a lighter guard: authenticated,
@@ -192,22 +203,22 @@ const App = () => (
             } />
             <Route path="/app/projects/new" element={
               <ProtectedRoute>
-                <CreateProject />
+                <ProjectCreatorRoute><CreateProject /></ProjectCreatorRoute>
               </ProtectedRoute>
             } />
             <Route path="/app/projects/:projectId/:slug?" element={
               <ProtectedRoute>
-                <ProjectDetail />
+                <ProjectAccessGate><ProjectDetail /></ProjectAccessGate>
               </ProtectedRoute>
             } />
             <Route path="/app/projects/:projectId/settings" element={
               <ProtectedRoute>
-                <ProjectSettings />
+                <ProjectAccessGate><ProjectSettings /></ProjectAccessGate>
               </ProtectedRoute>
             } />
             <Route path="/app/projects/:projectId/issues/new" element={
               <ProtectedRoute>
-                <CreateIssue />
+                <ProjectAccessGate><CreateIssue /></ProjectAccessGate>
               </ProtectedRoute>
             } />
             <Route path="/app/issues/new" element={
@@ -217,13 +228,13 @@ const App = () => (
             } />
             <Route path="/app/issues/:issueId" element={
               <ProtectedRoute>
-                <IssueDetail />
+                <ProjectAccessGate><IssueDetail /></ProjectAccessGate>
               </ProtectedRoute>
             } />
 
             <Route path="/app/projects/:projectId/issues/:issueId" element={
               <ProtectedRoute>
-                <IssueDetail />
+                <ProjectAccessGate><IssueDetail /></ProjectAccessGate>
               </ProtectedRoute>
             } />
             <Route path="/app/settings" element={

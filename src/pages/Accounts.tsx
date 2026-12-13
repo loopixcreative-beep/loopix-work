@@ -98,7 +98,7 @@ export default function Accounts() {
   }, [entries, obligations, ledgers, projects]);
   const currency = ledgers[0]?.currency ?? 'NPR';
   const main = projects.find(item => item.id === mainProjectId);
-  if (!canManage) return <Card><CardContent className="p-6">The account dashboard is available to workspace managers and admins.</CardContent></Card>;
+  if (!canManage) return <Card><CardContent className="p-6">The account dashboard is available to authorized workspace members.</CardContent></Card>;
   return <div className="space-y-6">
     <div><h1 className="flex items-center gap-2 text-3xl font-bold"><Wallet className="h-7 w-7 text-primary" />Accounts</h1><p className="text-muted-foreground">Live overview of the selected main project and all linked project accounts.</p></div>
     {loading ? <p className="text-muted-foreground">Loading accounts…</p> : !main ? <Card><CardContent className="space-y-2 p-6"><p className="font-semibold">Select a main project to open the account dashboard.</p><p className="text-sm text-muted-foreground">A workspace admin can choose one from any project’s Settings → Account tab.</p>{projects[0] && <Link className="text-sm text-primary underline" to={`/app/projects/${projects[0].id}/settings`}>Open project settings</Link>}</CardContent></Card> : <>
