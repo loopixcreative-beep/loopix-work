@@ -55,7 +55,6 @@ interface TeamMember {
   totalHoursLogged: number;
   manualHours: number;
   trackedHours: number;
-  weekHoursTracked: number;
   recentActivity: number;
 }
 
@@ -101,37 +100,39 @@ const Teams = () => {
 
       if (profilesError) throw profilesError;
 
-      // Fetch project counts for each member
-      const { data: projectAssignments, error: projectError } = await supabase
-        .from("issues")
-        .select("assignee_id, project_id");
+      const weekStart = new Date();
+      weekStart.setHours(0, 0, 0, 0);
+      weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+      const weekStartDate = `${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, '0')}-${String(weekStart.getDate()).padStart(2, '0')}`;
+
+      const { data: projectCounts, error: projectError } = await (supabase as any)
+        .from("workspace_team_project_counts")
+        .select("user_id, project_count");
 
       if (projectError) throw projectError;
 
-      // Fetch task statistics
-      const { data: issues, error: issuesError } = await supabase
-        .from("issues")
-        .select("assignee_id, status");
+      // Aggregate task counts include assignments in projects outside this viewer's roster.
+      const { data: taskCounts, error: issuesError } = await (supabase as any)
+        .from("workspace_team_weekly_task_counts")
+        .select("user_id, status, task_count");
 
       if (issuesError) throw issuesError;
 
       // Fetch time logs
-      const { data: timeLogs, error: timeLogsError } = await supabase
-        .from("time_logs")
-        .select("user_id, hours_logged");
+      const { data: timeLogs, error: timeLogsError } = await (supabase as any)
+        .from("workspace_time_log_totals")
+        .select("user_id, hours_logged")
+        .gte("logged_date", weekStartDate);
 
       if (timeLogsError) throw timeLogsError;
 
       // Fetch tracked work sessions (timer feature)
       const { data: workSessions, error: workSessionsError } = await supabase
         .from("work_sessions")
-        .select("user_id, started_at, ended_at, duration_seconds");
+        .select("user_id, started_at, ended_at, duration_seconds")
+        .gte("started_at", weekStart.toISOString());
 
       if (workSessionsError) throw workSessionsError;
-
-      const weekStart = new Date();
-      weekStart.setHours(0, 0, 0, 0);
-      weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
 
       // Fetch recent activity (comments created in last 7 days)
       const sevenDaysAgo = new Date();
@@ -146,16 +147,13 @@ const Teams = () => {
 
       // Process data for each member
       const membersData: TeamMember[] = (profiles || []).map((profile) => {
-        const userProjects = new Set(
-          projectAssignments
-            ?.filter((pa) => pa.assignee_id === profile.user_id)
-            .map((pa) => pa.project_id) || []
-        );
-
-        const userIssues = issues?.filter((i) => i.assignee_id === profile.user_id) || [];
-        const tasksCompleted = userIssues.filter((i) => i.status === "done").length;
-        const tasksInProgress = userIssues.filter((i) => i.status === "in_progress").length;
-        const tasksToDo = userIssues.filter((i) => i.status === "to_do").length;
+        const userTaskCounts = taskCounts?.filter((row: { user_id: string }) => row.user_id === profile.user_id) || [];
+        const countStatus = (status: string) => userTaskCounts
+          .filter((row: { status: string }) => row.status === status)
+          .reduce((sum: number, row: { task_count: number | string }) => sum + Number(row.task_count), 0);
+        const tasksCompleted = countStatus("done");
+        const tasksInProgress = countStatus("in_progress");
+        const tasksToDo = countStatus("to_do");
 
         const manualHours =
           timeLogs
@@ -163,10 +161,9 @@ const Teams = () => {
             .reduce((sum, tl) => sum + Number(tl.hours_logged || 0), 0) || 0;
 
         const userSessions = workSessions?.filter((ws) => ws.user_id === profile.user_id) || [];
-        const sessionSeconds = (from?: Date) =>
+        const sessionSeconds = () =>
           userSessions.reduce((sum, ws) => {
             const start = new Date(ws.started_at).getTime();
-            if (from && start < from.getTime()) return sum;
             const seconds = ws.ended_at
               ? Number(ws.duration_seconds ?? (new Date(ws.ended_at).getTime() - start) / 1000)
               : Math.max(0, (Date.now() - start) / 1000);
@@ -174,7 +171,6 @@ const Teams = () => {
           }, 0);
 
         const trackedHours = sessionSeconds() / 3600;
-        const weekHoursTracked = sessionSeconds(weekStart) / 3600;
         const totalHoursLogged = manualHours + trackedHours;
 
         const recentActivity = recentComments?.filter((c) => c.author_id === profile.user_id).length || 0;
@@ -194,14 +190,13 @@ const Teams = () => {
           location: profile.location,
           created_at: profile.created_at,
           coin_points: profile.coin_points || 0,
-          projectCount: userProjects.size,
+          projectCount: Number(projectCounts?.find((row: { user_id: string }) => row.user_id === profile.user_id)?.project_count || 0),
           tasksCompleted,
           tasksInProgress,
           tasksToDo,
           totalHoursLogged,
           manualHours,
           trackedHours,
-          weekHoursTracked,
           recentActivity,
         };
       });
@@ -336,7 +331,7 @@ const Teams = () => {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Active Projects</CardTitle>
+            <CardTitle className="text-sm font-medium">Project Involvements</CardTitle>
             <Target className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
@@ -347,7 +342,7 @@ const Teams = () => {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Hours</CardTitle>
+            <CardTitle className="text-sm font-medium">Hours This Week</CardTitle>
             <Clock className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
@@ -468,23 +463,20 @@ const Teams = () => {
                   <span className="font-medium">{member.projectCount}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Tasks Completed:</span>
+                  <span className="text-muted-foreground">Completed This Week:</span>
                   <span className="font-medium">{member.tasksCompleted}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Hours Logged:</span>
+                  <span className="text-muted-foreground">Hours This Week:</span>
                   <span className="font-medium">
                     {member.totalHoursLogged.toFixed(1)}h
-                    <span className="ml-1 text-xs font-normal text-muted-foreground">
-                      ({member.weekHoursTracked.toFixed(1)}h this week)
-                    </span>
                   </span>
                 </div>
               </div>
 
               <div className="space-y-2">
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Workload Distribution</span>
+                  <span>Weekly Workload</span>
                 </div>
                 <Progress
                   value={
@@ -600,7 +592,7 @@ const Teams = () => {
                   <div className="hidden md:flex items-center gap-8 text-sm">
                     <div className="text-center">
                       <div className="font-semibold">{member.tasksCompleted}</div>
-                      <div className="text-xs text-muted-foreground">Tasks</div>
+                      <div className="text-xs text-muted-foreground">Done this week</div>
                     </div>
                     <div className="text-center">
                       <div className="font-semibold">{member.projectCount}</div>
@@ -608,7 +600,7 @@ const Teams = () => {
                     </div>
                     <div className="text-center">
                       <div className="font-semibold">{member.totalHoursLogged.toFixed(1)}h</div>
-                      <div className="text-xs text-muted-foreground">Hours</div>
+                      <div className="text-xs text-muted-foreground">Hours this week</div>
                     </div>
                   </div>
 
@@ -787,16 +779,16 @@ const Teams = () => {
                     </Card>
                     <Card>
                       <CardHeader>
-                        <CardTitle className="text-sm font-medium">Tasks Completed</CardTitle>
+                        <CardTitle className="text-sm font-medium">Completed This Week</CardTitle>
                       </CardHeader>
                       <CardContent>
                         <div className="text-3xl font-bold">{selectedMember.tasksCompleted}</div>
-                        <p className="text-xs text-muted-foreground">Total Tasks Done</p>
+                        <p className="text-xs text-muted-foreground">Tasks finished this week</p>
                       </CardContent>
                     </Card>
                     <Card>
                       <CardHeader>
-                        <CardTitle className="text-sm font-medium">Total Hours</CardTitle>
+                        <CardTitle className="text-sm font-medium">Hours This Week</CardTitle>
                       </CardHeader>
                       <CardContent>
                         <div className="text-3xl font-bold">
@@ -805,7 +797,7 @@ const Teams = () => {
                         <div className="mt-1 text-xs text-muted-foreground">
                           {selectedMember.trackedHours.toFixed(1)}h timer · {selectedMember.manualHours.toFixed(1)}h manual
                         </div>
-                        <p className="text-xs text-muted-foreground">Logged Time</p>
+                        <p className="text-xs text-muted-foreground">Logged this week</p>
                       </CardContent>
                     </Card>
                     <Card>
@@ -832,7 +824,7 @@ const Teams = () => {
 
                   <Card>
                     <CardHeader>
-                      <CardTitle className="text-lg">Task Distribution</CardTitle>
+                      <CardTitle className="text-lg">Weekly Task Distribution</CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-4">
                       <div className="space-y-2">
