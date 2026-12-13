@@ -245,6 +245,11 @@ const Teams = () => {
     }
   };
 
+  const getRoleClass = (role: string) =>
+    role === "superadmin"
+      ? "border-green-600 bg-green-600 text-white hover:bg-green-700 dark:border-green-500 dark:bg-green-600"
+      : "";
+
   const filteredMembers = members.filter((member) => {
     const matchesSearch =
       member.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -435,7 +440,7 @@ const Teams = () => {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex flex-wrap gap-2">
-                <Badge variant={getRoleColor(member.role)}>{member.role}</Badge>
+                <Badge variant={getRoleColor(member.role)} className={getRoleClass(member.role)}>{member.role}</Badge>
                 {member.team_department && (
                   <Badge variant="outline">
                     <Building2 className="mr-1 h-3 w-3" />
@@ -647,7 +652,7 @@ const Teams = () => {
                   <div>
                     <div className="text-2xl font-bold">{selectedMember.full_name}</div>
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Badge variant={getRoleColor(selectedMember.role)}>
+                      <Badge variant={getRoleColor(selectedMember.role)} className={getRoleClass(selectedMember.role)}>
                         {selectedMember.role}
                       </Badge>
                       <span
