@@ -61,8 +61,8 @@ interface TeamMember {
 
 const Teams = () => {
   const { user } = useAuth();
-  const { members: workspaceMembers, refreshMembers } = useWorkspace();
-  const [members, setMembers] = useState<TeamMember[]>([]);
+  const { workspace, members: workspaceMembers, refreshMembers } = useWorkspace();
+  const [rawMembers, setRawMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterRole, setFilterRole] = useState<string>("all");
@@ -71,6 +71,11 @@ const Teams = () => {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"directory" | "leaderboard">("directory");
   const { onlineUsers, workingUsers } = useWorkTimer();
+  const currentRoles = new Map(workspaceMembers.map(member => [member.user_id, member.role]));
+  const members = rawMembers.map(member => ({
+    ...member,
+    role: currentRoles.get(member.user_id) || member.role,
+  }));
 
   const isOnline = (userId: string) => onlineUsers.has(userId) || workingUsers.has(userId);
   const isWorking = (userId: string) => workingUsers.has(userId);
@@ -78,18 +83,11 @@ const Teams = () => {
     isWorking(userId) ? "Working now" : isOnline(userId) ? "Online" : "Offline";
 
   useEffect(() => {
-    if (user) {
+    if (user && workspace) {
       void refreshMembers();
-      fetchTeamMembers();
+      void fetchTeamMembers();
     }
-  }, [user]);
-
-  useEffect(() => {
-    setMembers(current => current.map(member => ({
-      ...member,
-      role: workspaceMembers.find(workspaceMember => workspaceMember.user_id === member.user_id)?.role || member.role,
-    })));
-  }, [workspaceMembers]);
+  }, [user?.id, workspace?.id, refreshMembers]);
 
   const fetchTeamMembers = async () => {
     try {
@@ -208,7 +206,7 @@ const Teams = () => {
         };
       });
 
-      setMembers(membersData);
+      setRawMembers(membersData);
     } catch (error: any) {
       console.error("Error fetching team members:", error);
       toast.error("Failed to load team members");
